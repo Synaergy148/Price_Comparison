@@ -27,7 +27,10 @@ from app.routers.manual_offers import router as manual_offers_router
 from app.routers.scraping_jobs import router as scraping_jobs_router
 from app.routers.product_bulk import router as product_bulk_router
 from app.routers.admin_notifications import router as admin_notifications_router
-from app.routers.system_settings import router as system_settings_router
+from app.routers.system_settings import (
+    router as system_settings_router,
+    scraping_settings_router,
+)
 from app.services.channel3_services import (
     find_matching_channel3_product,
     search_channel3_products,
@@ -192,6 +195,7 @@ app.include_router(audit_router)
 app.include_router(product_bulk_router)
 app.include_router(admin_notifications_router)
 app.include_router(system_settings_router)
+app.include_router(scraping_settings_router)
 app.include_router(dashboard_router)
 
 

@@ -23,10 +23,6 @@ export type AdminSettings = {
   environment: AdminEnvironment
   timeZone: string
   defaultCurrency: string
-  scrapingIntervalMinutes: number
-  requestTimeoutSeconds: number
-  retryAttempts: number
-  concurrentJobs: number
   priceDropThresholdPercent: number
   notificationPreferences: {
     emailPriceAlerts: boolean
@@ -53,10 +49,6 @@ export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
   environment: 'Demo',
   timeZone: 'Asia/Yangon',
   defaultCurrency: 'USD',
-  scrapingIntervalMinutes: 60,
-  requestTimeoutSeconds: 30,
-  retryAttempts: 3,
-  concurrentJobs: 2,
   priceDropThresholdPercent: 10,
   notificationPreferences: {
     emailPriceAlerts: true,
@@ -116,14 +108,6 @@ function isAdminSettings(value: unknown): value is AdminSettings {
     (ADMIN_TIME_ZONES as readonly string[]).includes(settings.timeZone) &&
     typeof settings.defaultCurrency === 'string' &&
     (ADMIN_CURRENCIES as readonly string[]).includes(settings.defaultCurrency) &&
-    typeof settings.scrapingIntervalMinutes === 'number' &&
-    Number.isInteger(settings.scrapingIntervalMinutes) &&
-    typeof settings.requestTimeoutSeconds === 'number' &&
-    Number.isInteger(settings.requestTimeoutSeconds) &&
-    typeof settings.retryAttempts === 'number' &&
-    Number.isInteger(settings.retryAttempts) &&
-    typeof settings.concurrentJobs === 'number' &&
-    Number.isInteger(settings.concurrentJobs) &&
     typeof settings.priceDropThresholdPercent === 'number' &&
     Number.isFinite(settings.priceDropThresholdPercent) &&
     typeof notifications.emailPriceAlerts === 'boolean' &&
@@ -162,27 +146,11 @@ export function validateAdminSettings(settings: AdminSettings): string[] {
     errors.push('Notification Preferences must use valid on/off values.')
   }
   if (
-    !Number.isInteger(settings.scrapingIntervalMinutes) ||
-    !Number.isInteger(settings.requestTimeoutSeconds) ||
-    !Number.isInteger(settings.retryAttempts) ||
-    !Number.isInteger(settings.concurrentJobs) ||
     !Number.isInteger(settings.priceDropThresholdPercent) ||
     !Number.isInteger(settings.sessionTimeoutMinutes) ||
     !Number.isInteger(settings.maximumLoginAttempts)
   ) {
     errors.push('Numeric settings must use whole numbers.')
-  }
-  if (settings.scrapingIntervalMinutes < 1 || settings.scrapingIntervalMinutes > 10080) {
-    errors.push('Default Scraping Interval must be between 1 and 10,080 minutes.')
-  }
-  if (settings.requestTimeoutSeconds < 1 || settings.requestTimeoutSeconds > 300) {
-    errors.push('Request Timeout must be between 1 and 300 seconds.')
-  }
-  if (settings.retryAttempts < 0 || settings.retryAttempts > 10) {
-    errors.push('Retry Attempts must be between 0 and 10.')
-  }
-  if (settings.concurrentJobs < 1 || settings.concurrentJobs > 20) {
-    errors.push('Concurrent Jobs must be between 1 and 20.')
   }
   if (settings.priceDropThresholdPercent < 1 || settings.priceDropThresholdPercent > 100) {
     errors.push('Default Price Drop Threshold must be between 1 and 100 percent.')

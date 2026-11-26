@@ -24,6 +24,10 @@ from app.services.ecommerce_scraper import (
     ScrapingError,
     scrape_products,
 )
+from app.services.scraping_concurrency import (
+    release_scraping_slot,
+    reserve_scraping_slot,
+)
 from app.services.scraping_jobs import (
     finalize_execution,
     persist_scrape_result,
@@ -338,67 +342,80 @@ async def execute_job_run(
     total_attempts = retry_attempts + 1
     lease_seconds = compute_lease_seconds(configuration)
 
-    started, server_time_used = await get_server_now(database)
-    started_at = to_utc_iso(started)
     run_token = f"run-{uuid4().hex}"
-    # Without confirmed server time, use the grace window as a conservative
-    # margin; recovery is skipped in that mode so a skewed clock cannot steal.
-    claim_lease_seconds = lease_seconds + (0 if server_time_used else LEASE_GRACE_SECONDS)
-    lease_until = to_utc_iso(started + timedelta(seconds=claim_lease_seconds))
-
-    claimed = await database.scraping_jobs.update_one(
-        {
-            "_id": job_id,
-            "status": {"$in": sorted(CLAIMABLE_STATUSES)},
-            "active_execution_id": None,
-            "cancel_requested": {"$ne": True},
-        },
-        {
-            "$set": {
-                "status": "running",
-                "next_run": None,
-                "active_execution_id": run_token,
-                "lease_owner_id": WORKER_ID,
-                "lease_expires_at": lease_until,
-                "lease_heartbeat_at": started_at,
-                "started_at": started_at,
-                "cancel_requested": False,
-                "finalization_owner": None,
-                "finalization_claimed_at": None,
-                "persistence_fence_at": None,
-                "last_run": None,
-                "products_found": 0,
-                "success_rate": 0.0,
-                "duration_seconds": None,
-                "latest_execution": None,
-                "last_error": None,
-                "trigger": trigger,
-                "attempts": 0,
-                "updated_at": started_at,
-            }
-        },
-    )
-    if claimed.modified_count == 0:
+    slot_id = await reserve_scraping_slot(database, job_id, run_token, lease_seconds)
+    if slot_id is None:
         raise HTTPException(
-            status_code=409,
-            detail="This scraping job is already running.",
+            status_code=429,
+            detail="The global Concurrent Jobs limit is already in use.",
         )
 
-    event = cancel_event or asyncio.Event()
-    task = asyncio.current_task()
-    registered = task is not None
-    heartbeat_stop, heartbeat_task = start_lease_heartbeat(
-        database, job_id, run_token, lease_seconds, event
-    )
-    if registered:
-        register_active_run(
-            job_id,
-            task,
-            event,
-            run_token=run_token,
-            heartbeat_stop=heartbeat_stop,
-            heartbeat_task=heartbeat_task,
+    try:
+        started, server_time_used = await get_server_now(database)
+        started_at = to_utc_iso(started)
+        # Without confirmed server time, use the grace window as a conservative
+        # margin; recovery is skipped in that mode so a skewed clock cannot steal.
+        claim_lease_seconds = lease_seconds + (
+            0 if server_time_used else LEASE_GRACE_SECONDS
         )
+        lease_until = to_utc_iso(started + timedelta(seconds=claim_lease_seconds))
+
+        claimed = await database.scraping_jobs.update_one(
+            {
+                "_id": job_id,
+                "status": {"$in": sorted(CLAIMABLE_STATUSES)},
+                "active_execution_id": None,
+                "cancel_requested": {"$ne": True},
+            },
+            {
+                "$set": {
+                    "status": "running",
+                    "next_run": None,
+                    "active_execution_id": run_token,
+                    "lease_owner_id": WORKER_ID,
+                    "lease_expires_at": lease_until,
+                    "lease_heartbeat_at": started_at,
+                    "started_at": started_at,
+                    "cancel_requested": False,
+                    "finalization_owner": None,
+                    "finalization_claimed_at": None,
+                    "persistence_fence_at": None,
+                    "last_run": None,
+                    "products_found": 0,
+                    "success_rate": 0.0,
+                    "duration_seconds": None,
+                    "latest_execution": None,
+                    "last_error": None,
+                    "trigger": trigger,
+                    "attempts": 0,
+                    "updated_at": started_at,
+                }
+            },
+        )
+        if claimed.modified_count == 0:
+            raise HTTPException(
+                status_code=409,
+                detail="This scraping job is already running.",
+            )
+
+        event = cancel_event or asyncio.Event()
+        task = asyncio.current_task()
+        registered = task is not None
+        heartbeat_stop, heartbeat_task = start_lease_heartbeat(
+            database, job_id, run_token, lease_seconds, event, slot_id=slot_id
+        )
+        if registered:
+            register_active_run(
+                job_id,
+                task,
+                event,
+                run_token=run_token,
+                heartbeat_stop=heartbeat_stop,
+                heartbeat_task=heartbeat_task,
+            )
+    except Exception:
+        await release_scraping_slot(database, slot_id, job_id, run_token)
+        raise
 
     logs = [
         f"[{started_at}] Real scraping run started ({trigger}).",
@@ -707,6 +724,7 @@ async def execute_job_run(
             pass
         if registered:
             unregister_active_run(job_id, task)
+        await release_scraping_slot(database, slot_id, job_id, run_token)
 
     if task_cancelled:
         raise asyncio.CancelledError()

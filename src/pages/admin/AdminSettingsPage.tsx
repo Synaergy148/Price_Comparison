@@ -10,6 +10,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react'
 import { api } from '../../api/client'
+import type { ScrapingSettings } from '../../api/client'
 import { useSystemSettings } from '../../context/SystemSettingsContext'
 import {
   ADMIN_CURRENCIES,
@@ -27,6 +28,11 @@ import type {
 } from '../../data/adminSettings'
 
 type SettingsPageState = { settings: AdminSettings; error: string }
+type ScrapingSettingsState = {
+  settings: ScrapingSettings | null
+  loading: boolean
+  error: string
+}
 
 const fieldClassName =
   'h-10 w-full rounded-xl border border-white/[0.08] bg-[#090e18] px-3 text-xs text-slate-100 outline-none transition focus:border-blue-400/40 focus:ring-2 focus:ring-blue-400/10'
@@ -46,6 +52,42 @@ function loadSettingsState(): SettingsPageState {
       error: getErrorMessage(error),
     }
   }
+}
+
+function validateScrapingSettings(settings: ScrapingSettings | null): string[] {
+  if (!settings) {
+    return ['Scraping settings could not be loaded from the backend.']
+  }
+  const errors: string[] = []
+  if (
+    !Number.isInteger(settings.scrapingIntervalMinutes) ||
+    settings.scrapingIntervalMinutes < 1 ||
+    settings.scrapingIntervalMinutes > 10080
+  ) {
+    errors.push('Default Scraping Interval must be between 1 and 10,080 minutes.')
+  }
+  if (
+    !Number.isInteger(settings.requestTimeoutSeconds) ||
+    settings.requestTimeoutSeconds < 1 ||
+    settings.requestTimeoutSeconds > 300
+  ) {
+    errors.push('Request Timeout must be between 1 and 300 seconds.')
+  }
+  if (
+    !Number.isInteger(settings.retryAttempts) ||
+    settings.retryAttempts < 0 ||
+    settings.retryAttempts > 10
+  ) {
+    errors.push('Retry Attempts must be between 0 and 10.')
+  }
+  if (
+    !Number.isInteger(settings.concurrentJobs) ||
+    settings.concurrentJobs < 1 ||
+    settings.concurrentJobs > 20
+  ) {
+    errors.push('Concurrent Jobs must be between 1 and 20.')
+  }
+  return errors
 }
 
 function SectionCard({
@@ -99,9 +141,20 @@ export function AdminSettingsPage() {
   const systemSettings = useSystemSettings()
   const [pageState, setPageState] = useState(loadSettingsState)
   const [draft, setDraft] = useState(pageState.settings)
+  const [scrapingState, setScrapingState] = useState<ScrapingSettingsState>({
+    settings: null,
+    loading: true,
+    error: '',
+  })
+  const [scrapingDraft, setScrapingDraft] = useState<ScrapingSettings | null>(null)
+  const [scrapingReloadKey, setScrapingReloadKey] = useState(0)
   const [validationErrors, setValidationErrors] = useState<string[]>([])
   const [feedback, setFeedback] = useState('')
   const hasChanges = JSON.stringify(draft) !== JSON.stringify(pageState.settings)
+  const scrapingDirty =
+    scrapingDraft !== null &&
+    scrapingState.settings !== null &&
+    JSON.stringify(scrapingDraft) !== JSON.stringify(scrapingState.settings)
 
   useEffect(() => {
     let active = true
@@ -139,6 +192,31 @@ export function AdminSettingsPage() {
     }
   }, [])
 
+  useEffect(() => {
+    let active = true
+    setScrapingState({ settings: null, loading: true, error: '' })
+    setScrapingDraft(null)
+    api
+      .scrapingSettings()
+      .then((result) => {
+        if (!active) return
+        setScrapingState({ settings: result, loading: false, error: '' })
+        setScrapingDraft(result)
+      })
+      .catch((error) => {
+        if (!active) return
+        setScrapingState({
+          settings: null,
+          loading: false,
+          error: `Could not load scraping settings: ${getErrorMessage(error)}`,
+        })
+        setScrapingDraft(null)
+      })
+    return () => {
+      active = false
+    }
+  }, [scrapingReloadKey])
+
   function updateSetting<Key extends keyof AdminSettings>(
     key: Key,
     value: AdminSettings[Key],
@@ -148,16 +226,31 @@ export function AdminSettingsPage() {
     setFeedback('')
   }
 
+  function updateScrapingSetting<Key extends keyof ScrapingSettings>(
+    key: Key,
+    value: ScrapingSettings[Key],
+  ) {
+    setScrapingDraft((current) =>
+      current ? { ...current, [key]: value } : current,
+    )
+    setValidationErrors([])
+    setFeedback('')
+  }
+
   async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const errors = validateAdminSettings(draft)
+    const errors = [
+      ...validateAdminSettings(draft),
+      ...validateScrapingSettings(scrapingDraft),
+    ]
     setValidationErrors(errors)
-    if (errors.length > 0) {
+    if (errors.length > 0 || scrapingDraft === null) {
       setFeedback('')
       return
     }
 
     const saved = { ...draft, applicationName: draft.applicationName.trim() }
+    const savedScraping = scrapingDraft
     try {
       saveAdminSettings(saved)
     } catch (error) {
@@ -173,8 +266,11 @@ export function AdminSettingsPage() {
         maximumLoginAttempts: saved.maximumLoginAttempts,
         passwordPolicy: saved.passwordPolicy,
       })
+      await api.updateScrapingSettings(savedScraping)
       setDraft(saved)
       setPageState({ settings: saved, error: '' })
+      setScrapingState({ settings: savedScraping, loading: false, error: '' })
+      setScrapingDraft(savedScraping)
       setFeedback('System settings saved.')
     } catch (error) {
       setDraft(saved)
@@ -188,8 +284,11 @@ export function AdminSettingsPage() {
       const defaults = resetAdminSettings()
       setDraft(defaults)
       setPageState({ settings: defaults, error: '' })
+      setScrapingDraft(scrapingState.settings)
       setValidationErrors([])
-      setFeedback('Settings were reset to defaults and saved in this browser.')
+      setFeedback(
+        'Local settings were reset. Scraping settings remain saved in MongoDB.',
+      )
     } catch (error) {
       setFeedback(`Could not reset settings: ${getErrorMessage(error)}`)
     }
@@ -201,6 +300,7 @@ export function AdminSettingsPage() {
     setDraft(nextState.settings)
     setValidationErrors([])
     setFeedback('')
+    setScrapingReloadKey((current) => current + 1)
   }
 
   return (
@@ -231,6 +331,19 @@ export function AdminSettingsPage() {
       {pageState.error && (
         <div role="alert" className="flex flex-col gap-3 rounded-xl border border-rose-300/10 bg-rose-400/[0.05] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-xs leading-5 text-rose-200">{pageState.error}</p>
+          <button
+            type="button"
+            onClick={reloadSettings}
+            className="rounded-lg border border-rose-200/10 px-3 py-2 text-[10px] font-medium text-rose-100 transition hover:bg-rose-400/[0.07]"
+          >
+            Reload
+          </button>
+        </div>
+      )}
+
+      {scrapingState.error && (
+        <div role="alert" className="flex flex-col gap-3 rounded-xl border border-rose-300/10 bg-rose-400/[0.05] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-xs leading-5 text-rose-200">{scrapingState.error}</p>
           <button
             type="button"
             onClick={reloadSettings}
@@ -307,7 +420,7 @@ export function AdminSettingsPage() {
 
         <SectionCard
           title="Scraping Settings"
-          description="Manage scraping configuration, scheduling, and product data collection settings."
+          description="Defaults loaded from MongoDB and applied to new scraping jobs. Concurrent Jobs is a global execution limit."
           icon={SlidersHorizontal}
         >
           <SettingField label="Default Scraping Interval (minutes)" description="Allowed range: 1–10,080 minutes.">
@@ -317,8 +430,9 @@ export function AdminSettingsPage() {
               max={10080}
               step={1}
               required
-              value={draft.scrapingIntervalMinutes}
-              onChange={(event) => updateSetting('scrapingIntervalMinutes', Number(event.currentTarget.value))}
+              disabled={scrapingState.loading || scrapingDraft === null}
+              value={scrapingDraft?.scrapingIntervalMinutes ?? ''}
+              onChange={(event) => updateScrapingSetting('scrapingIntervalMinutes', Number(event.currentTarget.value))}
               className={fieldClassName}
             />
           </SettingField>
@@ -329,8 +443,9 @@ export function AdminSettingsPage() {
               max={300}
               step={1}
               required
-              value={draft.requestTimeoutSeconds}
-              onChange={(event) => updateSetting('requestTimeoutSeconds', Number(event.currentTarget.value))}
+              disabled={scrapingState.loading || scrapingDraft === null}
+              value={scrapingDraft?.requestTimeoutSeconds ?? ''}
+              onChange={(event) => updateScrapingSetting('requestTimeoutSeconds', Number(event.currentTarget.value))}
               className={fieldClassName}
             />
           </SettingField>
@@ -341,20 +456,22 @@ export function AdminSettingsPage() {
               max={10}
               step={1}
               required
-              value={draft.retryAttempts}
-              onChange={(event) => updateSetting('retryAttempts', Number(event.currentTarget.value))}
+              disabled={scrapingState.loading || scrapingDraft === null}
+              value={scrapingDraft?.retryAttempts ?? ''}
+              onChange={(event) => updateScrapingSetting('retryAttempts', Number(event.currentTarget.value))}
               className={fieldClassName}
             />
           </SettingField>
-          <SettingField label="Concurrent Jobs" description="Allowed range: 1–20 concurrent jobs.">
+          <SettingField label="Concurrent Jobs" description="Global execution limit. Allowed range: 1–20 jobs.">
             <input
               type="number"
               min={1}
               max={20}
               step={1}
               required
-              value={draft.concurrentJobs}
-              onChange={(event) => updateSetting('concurrentJobs', Number(event.currentTarget.value))}
+              disabled={scrapingState.loading || scrapingDraft === null}
+              value={scrapingDraft?.concurrentJobs ?? ''}
+              onChange={(event) => updateScrapingSetting('concurrentJobs', Number(event.currentTarget.value))}
               className={fieldClassName}
             />
           </SettingField>
@@ -414,7 +531,11 @@ export function AdminSettingsPage() {
 
       <div className="sticky bottom-4 z-20 flex flex-col gap-2 rounded-2xl border border-white/[0.07] bg-[#0b111d]/95 p-3 shadow-xl shadow-black/30 backdrop-blur sm:flex-row sm:items-center sm:justify-between sm:px-4">
         <p className="text-[10px] text-slate-500">
-          {hasChanges ? 'Unsaved changes' : 'Settings are up to date'}
+          {scrapingState.loading
+            ? 'Loading scraping settings…'
+            : hasChanges || scrapingDirty
+              ? 'Unsaved changes'
+              : 'Settings are up to date'}
         </p>
         <div className="flex flex-col-reverse gap-2 sm:flex-row">
           <button
@@ -428,10 +549,14 @@ export function AdminSettingsPage() {
           <button
             type="submit"
             form="admin-settings-form"
-            disabled={!hasChanges}
+            disabled={
+              scrapingState.loading ||
+              scrapingState.settings === null ||
+              (!hasChanges && !scrapingDirty)
+            }
             className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-blue-500 px-4 text-[10px] font-semibold text-white transition hover:bg-blue-400 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {hasChanges ? <Save aria-hidden="true" size={13} /> : <Check aria-hidden="true" size={13} />}
+            {hasChanges || scrapingDirty ? <Save aria-hidden="true" size={13} /> : <Check aria-hidden="true" size={13} />}
             Save Changes
           </button>
         </div>

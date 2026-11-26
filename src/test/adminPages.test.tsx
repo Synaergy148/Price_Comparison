@@ -66,6 +66,13 @@ let failBulkDeleteIds: Set<string> = new Set()
 let lastExportedBlob: Blob | null = null
 let lastSystemSettingsUpdate: Record<string, unknown> | null = null
 let systemSettingsResponse: Record<string, unknown> = {}
+let lastScrapingSettingsUpdate: Record<string, unknown> | null = null
+let scrapingSettingsResponse: Record<string, unknown> = {
+  scrapingIntervalMinutes: 60,
+  requestTimeoutSeconds: 30,
+  retryAttempts: 3,
+  concurrentJobs: 2,
+}
 
 const defaultNotificationSettings = {
   scraping: true,
@@ -360,6 +367,16 @@ async function mockBackendFetch(input: RequestInfo | URL, init?: RequestInit) {
       systemSettingsResponse = { ...systemSettingsResponse, ...lastSystemSettingsUpdate }
     }
     return jsonResponse(systemSettingsResponse)
+  }
+  if (url.pathname === '/api/admin/settings/scraping') {
+    if (method === 'PUT') {
+      lastScrapingSettingsUpdate = JSON.parse(String(init?.body)) as Record<string, unknown>
+      scrapingSettingsResponse = {
+        ...scrapingSettingsResponse,
+        ...lastScrapingSettingsUpdate,
+      }
+    }
+    return jsonResponse(scrapingSettingsResponse)
   }
   if (url.pathname === '/api/admin/users/import-browser' && method === 'POST') {
     const body = JSON.parse(String(init?.body)) as {
@@ -1303,6 +1320,13 @@ describe('admin and shared user pages', () => {
     lastExportedBlob = null
     lastSystemSettingsUpdate = null
     systemSettingsResponse = {}
+    lastScrapingSettingsUpdate = null
+    scrapingSettingsResponse = {
+      scrapingIntervalMinutes: 60,
+      requestTimeoutSeconds: 30,
+      retryAttempts: 3,
+      concurrentJobs: 2,
+    }
     Object.defineProperty(URL, 'createObjectURL', {
       configurable: true,
       value: vi.fn((blob: Blob) => {
@@ -2599,6 +2623,7 @@ describe('admin and shared user pages', () => {
 
     await screen.findByRole('button', { name: 'Create Scraping Job' })
     await user.click(screen.getByRole('button', { name: 'Create Scraping Job' }))
+    await screen.findByRole('heading', { name: 'Create Scraping Job' })
     const dialog = screen.getByRole('dialog')
     await user.selectOptions(
       within(dialog).getByLabelText('Scraping target'),
@@ -2706,6 +2731,7 @@ describe('admin and shared user pages', () => {
     expect(within(screen.getByRole('table')).getByText('Nov 20, 2026, 12:00 AM')).toBeDefined()
 
     await user.click(screen.getByRole('button', { name: 'Create Scraping Job' }))
+    await screen.findByRole('heading', { name: 'Create Scraping Job' })
     const dialog = screen.getByRole('dialog')
     const scheduleInput = within(dialog).getByLabelText('First run schedule')
     expect(scheduleInput.closest('label')?.textContent).toContain('Asia/Yangon')
@@ -2832,6 +2858,80 @@ describe('admin and shared user pages', () => {
       maximumLoginAttempts: 7,
       passwordPolicy: 'very-strong',
     })
+  })
+
+  it('saves scraping settings and prefills the next Create Scraping Job form', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(
+      <SystemSettingsProvider>
+        <AdminSettingsPage />
+      </SystemSettingsProvider>,
+    )
+
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText('Default Scraping Interval (minutes)') as HTMLInputElement)
+          .value,
+      ).toBe('60'),
+    )
+    await user.clear(screen.getByLabelText('Default Scraping Interval (minutes)'))
+    await user.type(screen.getByLabelText('Default Scraping Interval (minutes)'), '120')
+    await user.clear(screen.getByLabelText('Request Timeout (seconds)'))
+    await user.type(screen.getByLabelText('Request Timeout (seconds)'), '60')
+    await user.clear(screen.getByLabelText('Retry Attempts'))
+    await user.type(screen.getByLabelText('Retry Attempts'), '5')
+    await user.clear(screen.getByLabelText('Concurrent Jobs'))
+    await user.type(screen.getByLabelText('Concurrent Jobs'), '4')
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() => expect(lastScrapingSettingsUpdate).not.toBeNull())
+    expect(lastScrapingSettingsUpdate).toEqual({
+      scrapingIntervalMinutes: 120,
+      requestTimeoutSeconds: 60,
+      retryAttempts: 5,
+      concurrentJobs: 4,
+    })
+    expect(lastSystemSettingsUpdate).not.toBeNull()
+    unmount()
+
+    render(<AdminScrapingPage />)
+    await screen.findByRole('button', { name: 'Create Scraping Job' })
+    await user.click(screen.getByRole('button', { name: 'Create Scraping Job' }))
+    await screen.findByRole('heading', { name: 'Create Scraping Job' })
+    const dialog = screen.getByRole('dialog')
+    expect(
+      (within(dialog).getByLabelText('Scraping interval (minutes)') as HTMLInputElement)
+        .value,
+    ).toBe('120')
+    expect(
+      (within(dialog).getByLabelText('Request timeout (seconds)') as HTMLInputElement)
+        .value,
+    ).toBe('60')
+    expect(
+      (within(dialog).getByLabelText('Retry attempts') as HTMLInputElement).value,
+    ).toBe('5')
+
+    await user.click(within(dialog).getByRole('button', { name: 'Create job' }))
+    await waitFor(() => {
+      expect(backendScrapingJobs.some((job) =>
+        job.configuration?.interval_minutes === 120 &&
+        job.configuration?.request_timeout_seconds === 60 &&
+        job.configuration?.retry_attempts === 5,
+      )).toBe(true)
+    })
+    const fetchMock = vi.mocked(globalThis.fetch)
+    const createCall = fetchMock.mock.calls.find(
+      ([input, init]) =>
+        String(input) === '/api/admin/scraping/jobs' && init?.method === 'POST',
+    )
+    expect(JSON.parse(String(createCall?.[1]?.body))).toMatchObject({
+      interval_minutes: 120,
+      request_timeout_seconds: 60,
+      retry_attempts: 5,
+    })
+    expect(JSON.parse(String(createCall?.[1]?.body))).not.toHaveProperty(
+      'concurrentJobs',
+    )
   })
 
   it('renders the existing User Dashboard route with shared outlet state', async () => {

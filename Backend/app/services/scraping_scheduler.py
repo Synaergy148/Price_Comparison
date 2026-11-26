@@ -16,6 +16,10 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
+from app.services.scraping_concurrency import (
+    occupied_slot_count,
+    renew_scraping_slot,
+)
 from app.services.scraping_jobs import finalize_execution
 from app.services.scraping_schedule import (
     LEASE_GRACE_SECONDS,
@@ -27,6 +31,7 @@ from app.services.scraping_schedule import (
     to_utc_iso,
     utc_now_iso,
 )
+from app.services.scraping_settings import get_scraping_settings
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +108,7 @@ async def renew_active_lease(
     job_id: str,
     run_token: str,
     lease_seconds: int,
+    slot_id: str | None = None,
 ) -> bool:
     """Renew this worker's lease using MongoDB server time, not local time."""
     collection = getattr(database, "scraping_jobs", None)
@@ -153,7 +159,13 @@ async def renew_active_lease(
             }
         },
     )
-    return result.matched_count == 1
+    if result.matched_count != 1:
+        return False
+    if slot_id:
+        return await renew_scraping_slot(
+            database, slot_id, job_id, run_token, lease_seconds
+        )
+    return True
 
 
 async def _lease_heartbeat(
@@ -163,6 +175,7 @@ async def _lease_heartbeat(
     lease_seconds: int,
     cancel_event: asyncio.Event,
     stop_event: asyncio.Event,
+    slot_id: str | None = None,
 ) -> None:
     while not stop_event.is_set():
         try:
@@ -177,7 +190,7 @@ async def _lease_heartbeat(
             return
         try:
             renewed = await renew_active_lease(
-                database, job_id, run_token, lease_seconds
+                database, job_id, run_token, lease_seconds, slot_id=slot_id
             )
         except Exception as exc:  # pragma: no cover - defensive scheduler guard
             logger.warning("Lease renewal failed for scraping job %s: %s", job_id, exc)
@@ -193,6 +206,7 @@ def start_lease_heartbeat(
     run_token: str,
     lease_seconds: int,
     cancel_event: asyncio.Event,
+    slot_id: str | None = None,
 ) -> tuple[asyncio.Event, asyncio.Task]:
     """Start periodic lease renewal for a claimed run."""
     stop_event = asyncio.Event()
@@ -204,6 +218,7 @@ def start_lease_heartbeat(
             lease_seconds,
             cancel_event,
             stop_event,
+            slot_id,
         )
     )
     return stop_event, task
@@ -387,7 +402,7 @@ async def recover_interrupted_jobs(database) -> int:
 
 
 async def dispatch_due_jobs(database) -> list[asyncio.Task]:
-    """Start one task per due job, relying on the atomic claim in the runner."""
+    """Start due jobs up to the global Concurrent Jobs limit."""
     collection = getattr(database, "scraping_jobs", None)
     if collection is None or is_shutting_down():
         return []
@@ -398,14 +413,20 @@ async def dispatch_due_jobs(database) -> list[asyncio.Task]:
         }
     ).to_list(length=None)
 
+    limit = int((await get_scraping_settings(database))["concurrentJobs"])
+    available = max(0, limit - await occupied_slot_count(database))
+
     launched: list[asyncio.Task] = []
     for document in due:
+        if available <= 0 or is_shutting_down():
+            break
         job_id = str(document.get("_id", ""))
-        if not job_id or job_id in active_job_ids() or is_shutting_down():
+        if not job_id or job_id in active_job_ids():
             continue
         task = asyncio.create_task(_run_scheduled_job(database, job_id))
         launched.append(task)
         register_active_run(job_id, task, asyncio.Event())
+        available -= 1
 
     return launched
 

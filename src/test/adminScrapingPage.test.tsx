@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ScrapingSettings } from '../api/client'
 import { AdminScrapingPage } from '../pages/admin/AdminScrapingPage'
 import type {
   ScrapingJob,
@@ -37,6 +38,15 @@ const configuration = {
   product_limit: 10,
   recurring: true,
 }
+
+const defaultScrapingSettings: ScrapingSettings = {
+  scrapingIntervalMinutes: 60,
+  requestTimeoutSeconds: 30,
+  retryAttempts: 3,
+  concurrentJobs: 2,
+}
+let scrapingSettingsResponse: ScrapingSettings = defaultScrapingSettings
+let scrapingSettingsStatus = 200
 
 function makeJob(
   id: string,
@@ -102,6 +112,9 @@ function stubFetcher(
     const url = String(input)
     const method = (init?.method ?? 'GET').toUpperCase()
     const currentJobs = typeof jobList === 'function' ? jobList() : jobList
+    if (url.includes('/admin/settings/scraping')) {
+      return jsonResponse(scrapingSettingsResponse, scrapingSettingsStatus)
+    }
     if (url.includes('/targets')) return jsonResponse([target])
     if (url.includes('/executions')) return jsonResponse([])
     if (url.includes('/run') && method === 'POST') {
@@ -115,6 +128,11 @@ function stubFetcher(
 }
 
 describe('AdminScrapingPage live backend integration', () => {
+  beforeEach(() => {
+    scrapingSettingsResponse = defaultScrapingSettings
+    scrapingSettingsStatus = 200
+  })
+
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.useRealTimers()
@@ -189,5 +207,57 @@ describe('AdminScrapingPage live backend integration', () => {
       await Promise.resolve()
     })
     expect(within(summaryCard('Total Jobs')).getByText('5')).toBeDefined()
+  })
+
+  it('prefills the create form from the latest MongoDB scraping settings', async () => {
+    scrapingSettingsResponse = {
+      scrapingIntervalMinutes: 120,
+      requestTimeoutSeconds: 60,
+      retryAttempts: 5,
+      concurrentJobs: 4,
+    }
+    const fetcher = stubFetcher(jobs)
+    render(<AdminScrapingPage />)
+
+    expect(await screen.findByText('Showing 5 of 5 live jobs')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Create Scraping Job' }))
+    await screen.findByRole('heading', { name: 'Create Scraping Job' })
+    const dialog = screen.getByRole('dialog')
+
+    expect(
+      (within(dialog).getByLabelText('Scraping interval (minutes)') as HTMLInputElement)
+        .value,
+    ).toBe('120')
+    expect(
+      (within(dialog).getByLabelText('Request timeout (seconds)') as HTMLInputElement)
+        .value,
+    ).toBe('60')
+    expect(
+      (within(dialog).getByLabelText('Retry attempts') as HTMLInputElement).value,
+    ).toBe('5')
+    expect(within(dialog).getByText(/global limit allows 4 scraping jobs at once/)).toBeDefined()
+    expect(within(dialog).queryByLabelText('Concurrent Jobs')).toBeNull()
+    expect(fetcher).toHaveBeenCalledWith(
+      '/api/admin/settings/scraping',
+      expect.anything(),
+    )
+  })
+
+  it('shows an error instead of fake defaults when scraping settings fail to load', async () => {
+    scrapingSettingsStatus = 500
+    const fetcher = stubFetcher(jobs)
+    render(<AdminScrapingPage />)
+
+    expect(await screen.findByText('Showing 5 of 5 live jobs')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Create Scraping Job' }))
+
+    expect(await screen.findByText('Could not load scraping settings')).toBeDefined()
+    expect(screen.queryByLabelText('Scraping interval (minutes)')).toBeNull()
+    expect(
+      fetcher.mock.calls.some(
+        ([input, init]) =>
+          String(input) === '/api/admin/scraping/jobs' && init?.method === 'POST',
+      ),
+    ).toBe(false)
   })
 })

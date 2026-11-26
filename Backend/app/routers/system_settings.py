@@ -8,9 +8,20 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.routers.auth import get_database, require_admin
+from app.services.scraping_settings import (
+    SCRAPING_SETTINGS_BOUNDS,
+    SCRAPING_SETTINGS_FIELDS,
+    get_scraping_settings,
+    update_scraping_settings,
+)
 
 router = APIRouter(
     prefix="/api/system",
+    tags=["System Settings"],
+)
+
+scraping_settings_router = APIRouter(
+    prefix="/api/admin/settings",
     tags=["System Settings"],
 )
 
@@ -52,6 +63,52 @@ class SystemSettingsUpdate(BaseModel):
     maximumLoginAttempts: int | None = Field(default=None, ge=1, le=20)
     passwordPolicy: Literal["standard", "strong", "very-strong"] | None = Field(
         default=None
+    )
+
+
+class ScrapingSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scrapingIntervalMinutes: int = Field(
+        ge=SCRAPING_SETTINGS_BOUNDS["scrapingIntervalMinutes"][0],
+        le=SCRAPING_SETTINGS_BOUNDS["scrapingIntervalMinutes"][1],
+    )
+    requestTimeoutSeconds: int = Field(
+        ge=SCRAPING_SETTINGS_BOUNDS["requestTimeoutSeconds"][0],
+        le=SCRAPING_SETTINGS_BOUNDS["requestTimeoutSeconds"][1],
+    )
+    retryAttempts: int = Field(
+        ge=SCRAPING_SETTINGS_BOUNDS["retryAttempts"][0],
+        le=SCRAPING_SETTINGS_BOUNDS["retryAttempts"][1],
+    )
+    concurrentJobs: int = Field(
+        ge=SCRAPING_SETTINGS_BOUNDS["concurrentJobs"][0],
+        le=SCRAPING_SETTINGS_BOUNDS["concurrentJobs"][1],
+    )
+
+
+class ScrapingSettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scrapingIntervalMinutes: int | None = Field(
+        default=None,
+        ge=SCRAPING_SETTINGS_BOUNDS["scrapingIntervalMinutes"][0],
+        le=SCRAPING_SETTINGS_BOUNDS["scrapingIntervalMinutes"][1],
+    )
+    requestTimeoutSeconds: int | None = Field(
+        default=None,
+        ge=SCRAPING_SETTINGS_BOUNDS["requestTimeoutSeconds"][0],
+        le=SCRAPING_SETTINGS_BOUNDS["requestTimeoutSeconds"][1],
+    )
+    retryAttempts: int | None = Field(
+        default=None,
+        ge=SCRAPING_SETTINGS_BOUNDS["retryAttempts"][0],
+        le=SCRAPING_SETTINGS_BOUNDS["retryAttempts"][1],
+    )
+    concurrentJobs: int | None = Field(
+        default=None,
+        ge=SCRAPING_SETTINGS_BOUNDS["concurrentJobs"][0],
+        le=SCRAPING_SETTINGS_BOUNDS["concurrentJobs"][1],
     )
 
 
@@ -194,3 +251,31 @@ async def update_system_settings(
     )
     updated = await database.system_settings.find_one({"_id": SETTINGS_DOCUMENT_ID})
     return _serialize(updated or document)
+
+
+@scraping_settings_router.get("/scraping", response_model=ScrapingSettings)
+async def get_admin_scraping_settings(
+    request: Request,
+    admin: dict = Depends(require_admin),
+):
+    """Load the latest MongoDB-backed Scraping Settings for the admin UI."""
+    return await get_scraping_settings(get_database(request))
+
+
+@scraping_settings_router.put("/scraping", response_model=ScrapingSettings)
+async def update_admin_scraping_settings(
+    payload: ScrapingSettingsUpdate,
+    request: Request,
+    admin: dict = Depends(require_admin),
+):
+    """Save Scraping Settings on the same admin settings document."""
+    database = get_database(request)
+    await _get_or_create(database)
+    changes = {
+        field: value
+        for field in SCRAPING_SETTINGS_FIELDS
+        if (value := getattr(payload, field)) is not None
+    }
+    if not changes:
+        return await get_scraping_settings(database)
+    return await update_scraping_settings(database, changes)

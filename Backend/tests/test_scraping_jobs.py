@@ -34,6 +34,7 @@ from app.services.ecommerce_scraper import (
     product_id_for,
     scrape_products,
 )
+from app.services.scraping_concurrency import occupied_slot_count
 from app.services.scraping_jobs import (
     OwnershipLost,
     PersistenceResult,
@@ -719,6 +720,8 @@ class ScrapingJobApiTests(unittest.TestCase):
                 users=MemoryCollection(),
                 sessions=MemoryCollection(),
                 audit_logs=MemoryCollection(),
+                system_settings=MemoryCollection(),
+                scraping_concurrency=MemoryCollection(),
                 scraping_jobs=MemoryCollection(),
                 scraping_executions=MemoryCollection(),
             )
@@ -755,6 +758,12 @@ class ScrapingJobApiTests(unittest.TestCase):
             "_id": session_id,
             "userId": user_id,
             "expiresAt": datetime.now(timezone.utc) + timedelta(days=1),
+        }
+
+    def _set_scraping_settings(self, **values):
+        self.database.system_settings.documents["admin"] = {
+            "_id": "admin",
+            **values,
         }
 
     def _create_job(self, **overrides):
@@ -809,6 +818,29 @@ class ScrapingJobApiTests(unittest.TestCase):
         self.assertIsNone(body["active_execution_id"])
         self.assertEqual(len(self.database.scraping_jobs.documents), 1)
 
+    def test_create_job_persists_submitted_configuration_from_saved_settings(self):
+        self._set_scraping_settings(
+            scrapingIntervalMinutes=120,
+            requestTimeoutSeconds=60,
+            retryAttempts=5,
+            concurrentJobs=4,
+        )
+        created = self._create_job(
+            interval_minutes=120,
+            request_timeout_seconds=60,
+            retry_attempts=5,
+        )
+        self.assertEqual(created.status_code, 201)
+        body = created.json()
+        configuration = body["configuration"]
+        self.assertEqual(configuration["interval_minutes"], 120)
+        self.assertEqual(configuration["request_timeout_seconds"], 60)
+        self.assertEqual(configuration["retry_attempts"], 5)
+        self.assertNotIn("concurrentJobs", configuration)
+        self.assertNotIn("concurrent_jobs", configuration)
+        stored = self.database.scraping_jobs.documents[body["id"]]
+        self.assertEqual(stored["configuration"], configuration)
+
     def test_run_now_persists_execution_and_updates_job_status(self):
         job_id = self._create_job().json()["id"]
         scrape_result = ScrapeResult(
@@ -858,6 +890,56 @@ class ScrapingJobApiTests(unittest.TestCase):
         )
         self.assertEqual(history.status_code, 200)
         self.assertEqual(history.json()[0]["id"], execution["_id"])
+
+    def test_global_concurrent_jobs_limit_is_enforced_by_executor(self):
+        self._set_scraping_settings(
+            scrapingIntervalMinutes=120,
+            requestTimeoutSeconds=60,
+            retryAttempts=5,
+            concurrentJobs=4,
+        )
+        job_ids = [self._create_job().json()["id"] for _ in range(6)]
+        active = 0
+        peak = 0
+
+        async def slow_scrape(*_args, **_kwargs):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0.05)
+            active -= 1
+            return ScrapeResult(
+                products=[], pages_fetched=1, duplicates_skipped=0
+            )
+
+        async def fake_persist(*_args, **_kwargs):
+            return PersistenceResult(created=0, refreshed=0, errors=[])
+
+        async def run_one(job_id):
+            try:
+                return await execute_job_run(self.database, job_id)
+            except HTTPException as exc:
+                return exc.status_code
+
+        async def run_all():
+            return await asyncio.gather(*(run_one(job_id) for job_id in job_ids))
+
+        with patch(
+            "app.routers.scraping_jobs.scrape_products",
+            new=slow_scrape,
+        ), patch(
+            "app.routers.scraping_jobs.persist_scrape_result",
+            new=fake_persist,
+        ):
+            results = asyncio.run(run_all())
+
+        self.assertEqual(peak, 4)
+        self.assertEqual(sum(result == 429 for result in results), 2)
+        self.assertEqual(
+            sum(isinstance(result, dict) for result in results), 4
+        )
+        occupied = asyncio.run(occupied_slot_count(self.database))
+        self.assertEqual(occupied, 0)
 
     def test_failed_run_records_real_error_details(self):
         job_id = self._create_job().json()["id"]
@@ -975,6 +1057,23 @@ class ScrapingJobApiTests(unittest.TestCase):
         self.assertEqual(execution["failure_count"], 3)
         self.assertEqual(execution["attempts"], 3)
         self.assertIn("Attempt 3/3", execution["errors"][-1])
+
+    def test_run_uses_saved_timeout_from_job_configuration(self):
+        job_id = self._create_job(request_timeout_seconds=60).json()["id"]
+        scrape_result = ScrapeResult(
+            products=[], pages_fetched=1, duplicates_skipped=0
+        )
+        with patch(
+            "app.routers.scraping_jobs.scrape_products",
+            AsyncMock(return_value=scrape_result),
+        ) as scrape_mock, patch(
+            "app.routers.scraping_jobs.persist_scrape_result",
+            AsyncMock(return_value=PersistenceResult(created=0, refreshed=0, errors=[])),
+        ):
+            response = self.admin_client.post(f"/api/admin/scraping/jobs/{job_id}/run")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(scrape_mock.await_args.kwargs["timeout_seconds"], 60.0)
 
     def test_run_claim_clears_next_run_while_running(self):
         job_id = self._create_job().json()["id"]
@@ -1178,6 +1277,30 @@ class ScrapingJobApiTests(unittest.TestCase):
         run_mock = asyncio.run(dispatch_once())
         self.assertEqual(run_mock.await_count, 1)
         self.assertEqual(run_mock.await_args.kwargs["trigger"], "scheduled")
+
+    def test_scheduler_limits_launches_to_global_concurrent_jobs(self):
+        self._set_scraping_settings(concurrentJobs=2)
+        past = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat().replace(
+            "+00:00", "Z"
+        )
+        for _ in range(4):
+            self._create_job(
+                scheduled_at=past,
+                allow_past_schedule=True,
+                interval_minutes=60,
+            )
+
+        async def dispatch_once():
+            with patch(
+                "app.routers.scraping_jobs.execute_job_run",
+                new_callable=AsyncMock,
+            ) as run_mock:
+                tasks = await dispatch_due_jobs(self.database)
+                await asyncio.gather(*tasks)
+                return run_mock
+
+        run_mock = asyncio.run(dispatch_once())
+        self.assertEqual(run_mock.await_count, 2)
 
     def test_valid_foreign_lease_is_not_recovered(self):
         job_id = self._create_job().json()["id"]

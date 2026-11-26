@@ -34,6 +34,8 @@ import type {
   ScrapingJobStatus,
   ScrapingTarget,
 } from '../../data/adminScraping'
+import { api } from '../../api/client'
+import type { ScrapingSettings } from '../../api/client'
 import { getScrapingApiMode } from '../../services/scrapingApi'
 import {
   formatDateTime,
@@ -380,23 +382,64 @@ function JobDetailsDialog({
   )
 }
 
+function ScrapingSettingsLoadingDialog({ onCancel }: { onCancel: () => void }) {
+  return (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/80 px-4 py-6 backdrop-blur-sm">
+      <button type="button" aria-label="Close create scraping job" onClick={onCancel} className="absolute inset-0 cursor-default" />
+      <section role="dialog" aria-modal="true" aria-labelledby="scraping-settings-loading-title" className="relative z-10 w-full max-w-sm rounded-2xl border border-white/[0.09] bg-[#0d1320] p-6 text-center shadow-2xl shadow-black/50">
+        <LoaderCircle aria-hidden="true" size={20} className="mx-auto animate-spin text-blue-300" />
+        <h2 id="scraping-settings-loading-title" className="mt-3 text-sm font-semibold text-white">Loading scraping settings…</h2>
+        <p className="mt-1.5 text-[10px] leading-4 text-slate-500">
+          Reading the latest saved defaults from MongoDB.
+        </p>
+      </section>
+    </div>
+  )
+}
+
+function ScrapingSettingsErrorDialog({
+  error,
+  onCancel,
+}: {
+  error: string
+  onCancel: () => void
+}) {
+  return (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/80 px-4 py-6 backdrop-blur-sm">
+      <button type="button" aria-label="Close create scraping job" onClick={onCancel} className="absolute inset-0 cursor-default" />
+      <section role="dialog" aria-modal="true" aria-labelledby="scraping-settings-error-title" className="relative z-10 w-full max-w-md rounded-2xl border border-white/[0.09] bg-[#0d1320] p-5 shadow-2xl shadow-black/50">
+        <span className="flex size-10 items-center justify-center rounded-xl border border-rose-300/10 bg-rose-400/[0.06] text-rose-200">
+          <AlertTriangle aria-hidden="true" size={17} />
+        </span>
+        <h2 id="scraping-settings-error-title" className="mt-4 text-sm font-semibold text-white">Could not load scraping settings</h2>
+        <p role="alert" className="mt-1.5 text-xs leading-5 text-rose-200">{error}</p>
+        <button type="button" onClick={onCancel} className="mt-4 w-full rounded-xl border border-white/[0.08] px-4 py-2.5 text-xs font-medium text-slate-300 transition hover:bg-white/[0.04]">
+          Close
+        </button>
+      </section>
+    </div>
+  )
+}
+
 function CreateScrapingJobDialog({
   targets,
+  settings,
   saving,
   onCancel,
   onSubmit,
 }: {
   targets: ScrapingTarget[]
+  settings: ScrapingSettings
   saving: boolean
   onCancel: () => void
   onSubmit: (input: CreateScrapingJobInput) => Promise<void>
 }) {
   const [input, setInput] = useState<CreateScrapingJobInput>(() => ({
     store_id: targets[0]?.store_id ?? '',
-    interval_minutes: 60,
+    interval_minutes: settings.scrapingIntervalMinutes,
     scheduled_at: getDefaultSchedule(),
-    request_timeout_seconds: 30,
-    retry_attempts: 3,
+    request_timeout_seconds: settings.requestTimeoutSeconds,
+    retry_attempts: settings.retryAttempts,
     product_limit: targets[0]?.default_product_limit ?? 10,
     recurring: true,
   }))
@@ -501,9 +544,9 @@ function CreateScrapingJobDialog({
           </div>
           {error && <p role="alert" className="rounded-lg border border-rose-300/10 bg-rose-400/[0.06] px-3 py-2 text-[10px] leading-4 text-rose-200">{error}</p>}
           <p className="rounded-lg border border-blue-300/10 bg-blue-400/[0.04] px-3 py-2.5 text-[10px] leading-4 text-blue-100/80">
-            The backend stores this job in MongoDB. Run Now performs a real HTTP
-            request to the WebScraper.io test site and writes real results to the
-            shared catalog.
+            Defaults come from saved Scraping Settings. The global limit allows{' '}
+            {settings.concurrentJobs} scraping job{settings.concurrentJobs === 1 ? '' : 's'} at
+            once. The backend stores each submitted value with this job in MongoDB.
           </p>
           <div className="flex flex-col-reverse gap-2 border-t border-white/[0.06] pt-4 sm:flex-row sm:justify-end">
             <button type="button" onClick={onCancel} disabled={saving} className="rounded-xl border border-white/[0.08] px-4 py-2.5 text-xs font-medium text-slate-300 transition hover:bg-white/[0.04] disabled:opacity-50">Cancel</button>
@@ -593,6 +636,12 @@ export function AdminScrapingPage() {
   const [refreshing, setRefreshing] = useState(false)
   const [creating, setCreating] = useState(false)
   const [showCreateDialog, setShowCreateDialog] = useState(false)
+  const [createSettings, setCreateSettings] = useState<{
+    settings: ScrapingSettings | null
+    loading: boolean
+    error: string
+  }>({ settings: null, loading: false, error: '' })
+  const createSettingsRequestRef = useRef(0)
   const [busyJobId, setBusyJobId] = useState<string | null>(null)
   const [pendingAction, setPendingAction] = useState<{
     job: ScrapingJob
@@ -734,6 +783,34 @@ export function AdminScrapingPage() {
     [jobs],
   )
 
+  function closeCreateDialog() {
+    createSettingsRequestRef.current += 1
+    setShowCreateDialog(false)
+  }
+
+  async function openCreateDialog() {
+    const requestId = ++createSettingsRequestRef.current
+    setCreateSettings({ settings: null, loading: true, error: '' })
+    setShowCreateDialog(true)
+    try {
+      const settings = await api.scrapingSettings()
+      if (requestId === createSettingsRequestRef.current) {
+        setCreateSettings({ settings, loading: false, error: '' })
+      }
+    } catch (error) {
+      if (requestId === createSettingsRequestRef.current) {
+        setCreateSettings({
+          settings: null,
+          loading: false,
+          error:
+            error instanceof Error
+              ? error.message
+              : 'Could not load scraping settings.',
+        })
+      }
+    }
+  }
+
   async function createJob(input: CreateScrapingJobInput) {
     if (!apiClient) throw new Error('The scraping backend is unavailable.')
     setCreating(true)
@@ -745,7 +822,7 @@ export function AdminScrapingPage() {
         error: '',
       }))
       setFeedback(`Live scraping job created for ${job.store_name}.`)
-      setShowCreateDialog(false)
+      closeCreateDialog()
     } catch (error) {
       const message =
         error instanceof Error ? error.message : 'Could not create scraping job.'
@@ -868,7 +945,7 @@ export function AdminScrapingPage() {
           </span>
           <button
             type="button"
-            onClick={() => setShowCreateDialog(true)}
+            onClick={() => void openCreateDialog()}
             disabled={controlsDisabled || activeTargets.length === 0}
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-500 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-blue-950/20 transition hover:bg-blue-400 disabled:cursor-not-allowed disabled:opacity-40"
           >
@@ -1099,14 +1176,29 @@ export function AdminScrapingPage() {
         </div>
       </section>
 
-      {showCreateDialog && (
-        <CreateScrapingJobDialog
-          targets={activeTargets}
-          saving={creating}
-          onCancel={() => setShowCreateDialog(false)}
-          onSubmit={createJob}
-        />
+      {showCreateDialog && createSettings.loading && (
+        <ScrapingSettingsLoadingDialog onCancel={closeCreateDialog} />
       )}
+      {showCreateDialog &&
+        !createSettings.loading &&
+        createSettings.error && (
+          <ScrapingSettingsErrorDialog
+            error={createSettings.error}
+            onCancel={closeCreateDialog}
+          />
+        )}
+      {showCreateDialog &&
+        !createSettings.loading &&
+        !createSettings.error &&
+        createSettings.settings && (
+          <CreateScrapingJobDialog
+            targets={activeTargets}
+            settings={createSettings.settings}
+            saving={creating}
+            onCancel={closeCreateDialog}
+            onSubmit={createJob}
+          />
+        )}
       {pendingAction && (
         <ConfirmJobActionDialog
           job={pendingAction.job}

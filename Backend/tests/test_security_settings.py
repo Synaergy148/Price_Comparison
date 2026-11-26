@@ -38,6 +38,7 @@ class SecuritySettingsTests(unittest.TestCase):
         self.app.state.database = self.database
         self.app.include_router(auth.router)
         self.app.include_router(system_settings.router)
+        self.app.include_router(system_settings.scraping_settings_router)
         self.admin_client = TestClient(self.app)
         self.user_client = TestClient(self.app)
         self.addCleanup(self.admin_client.close)
@@ -149,6 +150,55 @@ class SecuritySettingsTests(unittest.TestCase):
             ).status_code,
             422,
         )
+
+    def test_scraping_settings_are_loaded_and_saved_in_mongodb(self):
+        defaults = self.admin_client.get("/api/admin/settings/scraping")
+        self.assertEqual(defaults.status_code, 200)
+        self.assertEqual(defaults.json(), {
+            "scrapingIntervalMinutes": 60,
+            "requestTimeoutSeconds": 30,
+            "retryAttempts": 3,
+            "concurrentJobs": 2,
+        })
+
+        denied = self.user_client.put(
+            "/api/admin/settings/scraping",
+            json={"concurrentJobs": 4},
+        )
+        self.assertEqual(denied.status_code, 403)
+
+        updated = self.admin_client.put(
+            "/api/admin/settings/scraping",
+            json={
+                "scrapingIntervalMinutes": 120,
+                "requestTimeoutSeconds": 60,
+                "retryAttempts": 5,
+                "concurrentJobs": 4,
+            },
+        )
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.json(), {
+            "scrapingIntervalMinutes": 120,
+            "requestTimeoutSeconds": 60,
+            "retryAttempts": 5,
+            "concurrentJobs": 4,
+        })
+
+        stored = awaitable_result(self.database.system_settings.find_one(
+            {"_id": system_settings.SETTINGS_DOCUMENT_ID}
+        ))
+        self.assertEqual(stored["scrapingIntervalMinutes"], 120)
+        self.assertEqual(stored["concurrentJobs"], 4)
+        self.assertEqual(
+            self.admin_client.get("/api/admin/settings/scraping").json(),
+            updated.json(),
+        )
+
+        invalid = self.admin_client.put(
+            "/api/admin/settings/scraping",
+            json={"concurrentJobs": 0},
+        )
+        self.assertEqual(invalid.status_code, 422)
 
     def test_backend_rejects_expired_sessions_and_protected_apis(self):
         self.assertEqual(self.admin_client.get("/api/admin/users").status_code, 200)

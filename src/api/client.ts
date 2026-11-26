@@ -221,6 +221,15 @@ export type SystemSettingsUpdate = {
   passwordPolicy?: 'standard' | 'strong' | 'very-strong'
 }
 
+export type ScrapingSettings = {
+  scrapingIntervalMinutes: number
+  requestTimeoutSeconds: number
+  retryAttempts: number
+  concurrentJobs: number
+}
+
+export type ScrapingSettingsUpdate = Partial<ScrapingSettings>
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response
   try {
@@ -767,6 +776,15 @@ export const api = {
 
   updateSystemSettings: (settings: SystemSettingsUpdate) =>
     request<SystemSettingsResponse>('/system/settings', {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    }),
+
+  scrapingSettings: () =>
+    request<ScrapingSettings>('/admin/settings/scraping'),
+
+  updateScrapingSettings: (settings: ScrapingSettingsUpdate) =>
+    request<ScrapingSettings>('/admin/settings/scraping', {
       method: 'PUT',
       body: JSON.stringify(settings),
     }),
