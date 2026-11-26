@@ -12,7 +12,6 @@ import {
   Eye,
   FileClock,
   Globe2,
-  Info,
   LoaderCircle,
   Pause,
   Play,
@@ -445,7 +444,6 @@ function CreateScrapingJobDialog({
     recurring: true,
   }))
   const [error, setError] = useState('')
-  const [showRequestTimeoutHelp, setShowRequestTimeoutHelp] = useState(false)
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -528,37 +526,10 @@ function CreateScrapingJobDialog({
                 setError('')
               }} className="h-10 w-full rounded-xl border border-white/[0.08] bg-[#090e18] px-3 text-xs text-slate-100 outline-none [color-scheme:dark] focus:border-blue-400/40" />
             </label>
-            <div className="block">
-              <div className="mb-1.5 flex items-center gap-2">
-                <label htmlFor="request-timeout-seconds" className="text-[11px] font-medium text-slate-300">Request Timeout (seconds)</label>
-                <button
-                  type="button"
-                  aria-label="Request Timeout information"
-                  aria-expanded={showRequestTimeoutHelp}
-                  aria-describedby={showRequestTimeoutHelp ? 'request-timeout-tooltip' : undefined}
-                  onMouseEnter={() => setShowRequestTimeoutHelp(true)}
-                  onMouseLeave={() => setShowRequestTimeoutHelp(false)}
-                  onFocus={() => setShowRequestTimeoutHelp(true)}
-                  onBlur={() => setShowRequestTimeoutHelp(false)}
-                  onClick={() => setShowRequestTimeoutHelp(true)}
-                  className="relative rounded-full text-slate-500 transition hover:text-blue-300 focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-400/40"
-                >
-                  <Info aria-hidden="true" size={12} />
-                  {showRequestTimeoutHelp && (
-                    <span id="request-timeout-tooltip" role="tooltip" className="absolute left-0 top-full z-20 mt-2 w-64 rounded-lg border border-white/[0.08] bg-[#111827] px-3 py-2 text-left text-[10px] font-normal leading-4 text-slate-200 shadow-xl">
-                      Controls how long each HTTP request can wait before timing out. A shorter timeout may cause slow websites to fail, while a longer timeout allows more time for responses.
-                    </span>
-                  )}
-                </button>
-              </div>
-              <p id="request-timeout-description" className="mb-2 text-[9px] leading-4 text-slate-500">
-                Maximum time the scraper waits for a website to respond to an HTTP request. If the website does not respond within this time, the request will time out.
-              </p>
-              <input id="request-timeout-seconds" aria-label="Request Timeout (seconds)" aria-describedby="request-timeout-description request-timeout-helper" type="number" min={1} max={300} step={1} required value={input.request_timeout_seconds} onChange={(event) => updateNumber('request_timeout_seconds', event.currentTarget.value)} className="h-10 w-full rounded-xl border border-white/[0.08] bg-[#090e18] px-3 text-xs text-slate-100 outline-none focus:border-blue-400/40" />
-              <p id="request-timeout-helper" className="mt-1 block text-[9px] leading-4 text-slate-600">
-                Example: If set to 30 seconds, the scraper waits up to 30 seconds for a website response. If no response is received, the request times out and the scraper may retry according to the configured Retry Attempts.
-              </p>
-            </div>
+            <label className="block">
+              <span className="mb-1.5 block text-[11px] font-medium text-slate-300">Request Timeout (seconds)</span>
+              <input aria-label="Request Timeout (seconds)" type="number" min={1} max={300} step={1} required value={input.request_timeout_seconds} onChange={(event) => updateNumber('request_timeout_seconds', event.currentTarget.value)} className="h-10 w-full rounded-xl border border-white/[0.08] bg-[#090e18] px-3 text-xs text-slate-100 outline-none focus:border-blue-400/40" />
+            </label>
             <label className="block">
               <span className="mb-1.5 block text-[11px] font-medium text-slate-300">Retry attempts</span>
               <input aria-label="Retry attempts" type="number" min={0} max={10} step={1} required value={input.retry_attempts} onChange={(event) => updateNumber('retry_attempts', event.currentTarget.value)} className="h-10 w-full rounded-xl border border-white/[0.08] bg-[#090e18] px-3 text-xs text-slate-100 outline-none focus:border-blue-400/40" />

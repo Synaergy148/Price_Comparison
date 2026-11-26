@@ -243,7 +243,7 @@ describe('AdminScrapingPage live backend integration', () => {
     )
   })
 
-  it('explains Request Timeout and rejects non-integer or out-of-range values', async () => {
+  it('validates Request Timeout without extra explanatory UI', async () => {
     const fetcher = stubFetcher(jobs)
     render(<AdminScrapingPage />)
 
@@ -253,28 +253,14 @@ describe('AdminScrapingPage live backend integration', () => {
     const dialog = screen.getByRole('dialog')
     const input = within(dialog).getByLabelText('Request Timeout (seconds)') as HTMLInputElement
 
-    expect(within(dialog).getByText(
-      'Maximum time the scraper waits for a website to respond to an HTTP request. If the website does not respond within this time, the request will time out.',
-    )).toBeDefined()
-    expect(within(dialog).getByText(
-      'Example: If set to 30 seconds, the scraper waits up to 30 seconds for a website response. If no response is received, the request times out and the scraper may retry according to the configured Retry Attempts.',
-    )).toBeDefined()
     expect(input.value).toBe('30')
     expect(input.min).toBe('1')
     expect(input.max).toBe('300')
     expect(input.step).toBe('1')
-
-    const tooltipText = 'Controls how long each HTTP request can wait before timing out. A shorter timeout may cause slow websites to fail, while a longer timeout allows more time for responses.'
-    const infoButton = within(dialog).getByRole('button', {
-      name: 'Request Timeout information',
-    })
     expect(within(dialog).queryByRole('tooltip')).toBeNull()
-    fireEvent.mouseEnter(infoButton)
-    expect(within(dialog).getByRole('tooltip').textContent).toBe(tooltipText)
-    fireEvent.mouseLeave(infoButton)
-    expect(within(dialog).queryByRole('tooltip')).toBeNull()
-    fireEvent.click(infoButton)
-    expect(within(dialog).getByRole('tooltip').textContent).toBe(tooltipText)
+    expect(within(dialog).queryByRole('button', { name: 'Request Timeout information' })).toBeNull()
+    expect(within(dialog).queryByText(/^Maximum time the scraper waits/)).toBeNull()
+    expect(within(dialog).queryByText(/^Example: If set to 30 seconds/)).toBeNull()
 
     fireEvent.change(input, { target: { value: '1.5' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create job' }))
