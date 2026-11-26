@@ -397,7 +397,7 @@ export function validateScrapingJobInput(
     input.request_timeout_seconds < 1 ||
     input.request_timeout_seconds > 300
   ) {
-    errors.push('Request timeout must be between 1 and 300 seconds.')
+    errors.push('Request Timeout must be a whole number between 1 and 300 seconds.')
   }
   if (
     !Number.isInteger(input.retry_attempts) ||

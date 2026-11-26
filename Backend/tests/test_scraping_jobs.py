@@ -520,9 +520,10 @@ class ScraperExtractionTests(unittest.TestCase):
         with patch(
             "app.services.ecommerce_scraper.httpx.AsyncClient",
             return_value=FakeClient(should_raise=True),
-        ):
+        ) as client_factory:
             with self.assertRaisesRegex(ScrapingError, "HTTP 503"):
-                asyncio.run(fetch_html(TARGET_URL, 5))
+                asyncio.run(fetch_html(TARGET_URL, 60))
+            self.assertEqual(client_factory.call_args.kwargs["timeout"], 60)
 
         with patch(
             "app.services.ecommerce_scraper.httpx.AsyncClient",
@@ -1058,14 +1059,22 @@ class ScrapingJobApiTests(unittest.TestCase):
         self.assertEqual(execution["attempts"], 3)
         self.assertIn("Attempt 3/3", execution["errors"][-1])
 
-    def test_run_uses_saved_timeout_from_job_configuration(self):
-        job_id = self._create_job(request_timeout_seconds=60).json()["id"]
+    def test_run_uses_saved_timeout_from_job_configuration_on_every_retry(self):
+        job_id = self._create_job(
+            request_timeout_seconds=60, retry_attempts=2
+        ).json()["id"]
         scrape_result = ScrapeResult(
             products=[], pages_fetched=1, duplicates_skipped=0
         )
         with patch(
             "app.routers.scraping_jobs.scrape_products",
-            AsyncMock(return_value=scrape_result),
+            AsyncMock(
+                side_effect=[
+                    ScrapingError("Transient HTTP 503."),
+                    ScrapingError("Transient HTTP 503."),
+                    scrape_result,
+                ]
+            ),
         ) as scrape_mock, patch(
             "app.routers.scraping_jobs.persist_scrape_result",
             AsyncMock(return_value=PersistenceResult(created=0, refreshed=0, errors=[])),
@@ -1073,7 +1082,11 @@ class ScrapingJobApiTests(unittest.TestCase):
             response = self.admin_client.post(f"/api/admin/scraping/jobs/{job_id}/run")
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(scrape_mock.await_args.kwargs["timeout_seconds"], 60.0)
+        self.assertEqual(scrape_mock.await_count, 3)
+        self.assertEqual(
+            [call.kwargs["timeout_seconds"] for call in scrape_mock.await_args_list],
+            [60.0, 60.0, 60.0],
+        )
 
     def test_run_claim_clears_next_run_while_running(self):
         job_id = self._create_job().json()["id"]

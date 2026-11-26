@@ -229,7 +229,7 @@ describe('AdminScrapingPage live backend integration', () => {
         .value,
     ).toBe('120')
     expect(
-      (within(dialog).getByLabelText('Request timeout (seconds)') as HTMLInputElement)
+      (within(dialog).getByLabelText('Request Timeout (seconds)') as HTMLInputElement)
         .value,
     ).toBe('60')
     expect(
@@ -241,6 +241,58 @@ describe('AdminScrapingPage live backend integration', () => {
       '/api/admin/settings/scraping',
       expect.anything(),
     )
+  })
+
+  it('explains Request Timeout and rejects non-integer or out-of-range values', async () => {
+    const fetcher = stubFetcher(jobs)
+    render(<AdminScrapingPage />)
+
+    expect(await screen.findByText('Showing 5 of 5 live jobs')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Create Scraping Job' }))
+    await screen.findByRole('heading', { name: 'Create Scraping Job' })
+    const dialog = screen.getByRole('dialog')
+    const input = within(dialog).getByLabelText('Request Timeout (seconds)') as HTMLInputElement
+
+    expect(within(dialog).getByText(
+      'Maximum time the scraper waits for a website to respond to an HTTP request. If the website does not respond within this time, the request will time out.',
+    )).toBeDefined()
+    expect(within(dialog).getByText(
+      'Example: If set to 30 seconds, the scraper waits up to 30 seconds for a website response. If no response is received, the request times out and the scraper may retry according to the configured Retry Attempts.',
+    )).toBeDefined()
+    expect(input.value).toBe('30')
+    expect(input.min).toBe('1')
+    expect(input.max).toBe('300')
+    expect(input.step).toBe('1')
+
+    const tooltipText = 'Controls how long each HTTP request can wait before timing out. A shorter timeout may cause slow websites to fail, while a longer timeout allows more time for responses.'
+    const infoButton = within(dialog).getByRole('button', {
+      name: 'Request Timeout information',
+    })
+    expect(within(dialog).queryByRole('tooltip')).toBeNull()
+    fireEvent.mouseEnter(infoButton)
+    expect(within(dialog).getByRole('tooltip').textContent).toBe(tooltipText)
+    fireEvent.mouseLeave(infoButton)
+    expect(within(dialog).queryByRole('tooltip')).toBeNull()
+    fireEvent.click(infoButton)
+    expect(within(dialog).getByRole('tooltip').textContent).toBe(tooltipText)
+
+    fireEvent.change(input, { target: { value: '1.5' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create job' }))
+    expect((await within(dialog).findByRole('alert')).textContent).toContain(
+      'Request Timeout must be a whole number between 1 and 300 seconds.',
+    )
+
+    fireEvent.change(input, { target: { value: '301' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create job' }))
+    expect((await within(dialog).findByRole('alert')).textContent).toContain(
+      'Request Timeout must be a whole number between 1 and 300 seconds.',
+    )
+    expect(
+      fetcher.mock.calls.some(
+        ([input, init]) =>
+          String(input) === '/api/admin/scraping/jobs' && init?.method === 'POST',
+      ),
+    ).toBe(false)
   })
 
   it('shows an error instead of fake defaults when scraping settings fail to load', async () => {

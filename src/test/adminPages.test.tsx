@@ -2904,7 +2904,7 @@ describe('admin and shared user pages', () => {
         .value,
     ).toBe('120')
     expect(
-      (within(dialog).getByLabelText('Request timeout (seconds)') as HTMLInputElement)
+      (within(dialog).getByLabelText('Request Timeout (seconds)') as HTMLInputElement)
         .value,
     ).toBe('60')
     expect(
