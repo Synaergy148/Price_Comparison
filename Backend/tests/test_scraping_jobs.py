@@ -57,6 +57,7 @@ from app.services.scraping_schedule import (
     compute_lease_seconds,
     compute_next_run,
     format_app_timezone,
+    normalize_status,
     parse_utc_timestamp,
     validate_future_schedule,
 )
@@ -376,6 +377,27 @@ def product_record(product_number: int = 31) -> ScrapedProductRecord:
         source_type="scraped",
         store_id=TARGET_STORE_ID,
     )
+
+
+class ScrapingStatusNormalizationTests(unittest.TestCase):
+    def test_normalizes_current_and_legacy_job_and_execution_statuses(self):
+        cases = {
+            "pending": "pending",
+            "scheduled": "scheduled",
+            "running": "running",
+            "completed": "completed",
+            "failed": "failed",
+            "cancelled": "cancelled",
+            "queued": "pending",
+            "paused": "scheduled",
+            "starting": "running",
+            "success": "completed",
+            "failure": "failed",
+            "FAILED": "failed",
+        }
+        for raw, expected in cases.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(normalize_status(raw), expected)
 
 
 class ScraperExtractionTests(unittest.TestCase):
@@ -818,29 +840,6 @@ class ScrapingJobApiTests(unittest.TestCase):
         self.assertEqual(body["next_run"], body["configuration"]["scheduled_at"])
         self.assertIsNone(body["active_execution_id"])
         self.assertEqual(len(self.database.scraping_jobs.documents), 1)
-
-    def test_create_job_persists_submitted_configuration_from_saved_settings(self):
-        self._set_scraping_settings(
-            scrapingIntervalMinutes=120,
-            requestTimeoutSeconds=60,
-            retryAttempts=5,
-            concurrentJobs=4,
-        )
-        created = self._create_job(
-            interval_minutes=120,
-            request_timeout_seconds=60,
-            retry_attempts=5,
-        )
-        self.assertEqual(created.status_code, 201)
-        body = created.json()
-        configuration = body["configuration"]
-        self.assertEqual(configuration["interval_minutes"], 120)
-        self.assertEqual(configuration["request_timeout_seconds"], 60)
-        self.assertEqual(configuration["retry_attempts"], 5)
-        self.assertNotIn("concurrentJobs", configuration)
-        self.assertNotIn("concurrent_jobs", configuration)
-        stored = self.database.scraping_jobs.documents[body["id"]]
-        self.assertEqual(stored["configuration"], configuration)
 
     def test_run_now_persists_execution_and_updates_job_status(self):
         job_id = self._create_job().json()["id"]

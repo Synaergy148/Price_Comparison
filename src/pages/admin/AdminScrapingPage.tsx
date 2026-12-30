@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Ban,
   CalendarClock,
   CheckCircle2,
   CircleX,
@@ -163,13 +164,14 @@ function SummaryCard({
   label: string
   value: number
   icon: typeof Activity
-  tone: 'blue' | 'emerald' | 'cyan' | 'rose'
+  tone: 'blue' | 'emerald' | 'cyan' | 'rose' | 'slate'
 }) {
   const tones = {
     blue: 'border-blue-300/10 bg-blue-400/[0.06] text-blue-200',
     emerald: 'border-emerald-300/10 bg-emerald-400/[0.06] text-emerald-200',
     cyan: 'border-cyan-300/10 bg-cyan-400/[0.06] text-cyan-200',
     rose: 'border-rose-300/10 bg-rose-400/[0.06] text-rose-200',
+    slate: 'border-slate-400/10 bg-slate-400/[0.06] text-slate-400',
   }
   return (
     <article className="flex items-center justify-between rounded-2xl border border-white/[0.07] bg-[#0d1320] p-4 sm:p-5">
@@ -273,7 +275,7 @@ function JobDetailsDialog({
 }) {
   const isRunning = canonicalStatus(job.status) === 'running'
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto bg-slate-950/80 px-3 py-5 backdrop-blur-sm sm:px-5">
+    <div className="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto sm:items-center bg-slate-950/80 px-3 py-5 backdrop-blur-sm sm:px-5">
       <button
         type="button"
         aria-label="Close job details"
@@ -476,9 +478,9 @@ function CreateScrapingJobDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto bg-slate-950/80 px-3 py-5 backdrop-blur-sm sm:px-5">
+    <div className="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto sm:items-center bg-slate-950/80 px-3 py-5 backdrop-blur-sm sm:px-5">
       <button type="button" aria-label="Close create scraping job" onClick={onCancel} className="absolute inset-0 cursor-default" />
-      <section role="dialog" aria-modal="true" aria-labelledby="create-scraping-job-title" className="relative z-10 my-auto w-full max-w-2xl overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0d1320] shadow-2xl shadow-black/50">
+      <section role="dialog" aria-modal="true" aria-labelledby="create-scraping-job-title" className="relative z-10 my-auto w-full max-h-[calc(100dvh-2.5rem)] max-w-2xl overflow-y-auto rounded-2xl border border-white/[0.09] bg-[#0d1320] shadow-2xl shadow-black/50">
         <div className="flex items-start justify-between border-b border-white/[0.06] px-5 py-4">
           <div>
             <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-blue-300">Scraping configuration</p>
@@ -578,9 +580,9 @@ function ConfirmJobActionDialog({
 }) {
   const actionName = action === 'start' ? 'Run Now' : action[0].toUpperCase() + action.slice(1)
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/80 px-4 py-6 backdrop-blur-sm">
+    <div className="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto bg-slate-950/80 px-4 py-6 backdrop-blur-sm sm:items-center">
       <button type="button" aria-label="Close action confirmation" onClick={onCancel} className="absolute inset-0 cursor-default" />
-      <section role="alertdialog" aria-modal="true" aria-labelledby="confirm-job-action-title" className="relative z-10 w-full max-w-md rounded-2xl border border-white/[0.09] bg-[#0d1320] p-5 shadow-2xl shadow-black/50">
+      <section role="alertdialog" aria-modal="true" aria-labelledby="confirm-job-action-title" className="relative z-10 w-full max-h-[calc(100dvh-2.5rem)] max-w-md overflow-y-auto rounded-2xl border border-white/[0.09] bg-[#0d1320] p-5 shadow-2xl shadow-black/50">
         <span className="flex size-10 items-center justify-center rounded-xl border border-amber-300/10 bg-amber-400/[0.06] text-amber-200">
           <AlertTriangle aria-hidden="true" size={17} />
         </span>
@@ -594,7 +596,7 @@ function ConfirmJobActionDialog({
             {error}
           </p>
         )}
-        <div className="mt-5 flex justify-end gap-2">
+        <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <button type="button" onClick={onCancel} disabled={saving} className="rounded-xl border border-white/[0.08] px-3.5 py-2 text-[11px] font-medium text-slate-300 transition hover:bg-white/[0.04] disabled:opacity-50">Keep job</button>
           <button type="button" onClick={onConfirm} disabled={saving} className="inline-flex items-center gap-2 rounded-xl bg-blue-500 px-3.5 py-2 text-[11px] font-semibold text-white transition hover:bg-blue-400 disabled:opacity-50">
             {saving && <LoaderCircle aria-hidden="true" size={13} className="animate-spin" />}
@@ -773,15 +775,22 @@ export function AdminScrapingPage() {
   // `currentPage` is clamped here rather than in an effect, so a refresh that
   // removes jobs immediately falls back to the last page that still has jobs.
 
-  const summary = useMemo(
-    () => ({
+  // These cards describe the current job documents in MongoDB, not execution
+  // history. Count each job exactly once using the same canonical status used
+  // by the table badges and filters.
+  const summary = useMemo(() => {
+    const statuses = jobs.map((job) => canonicalStatus(job.status))
+    return {
       total: jobs.length,
-      running: jobs.filter((job) => job.status === 'running').length,
-      completed: jobs.filter((job) => job.status === 'completed').length,
-      failed: jobs.filter((job) => job.status === 'failed').length,
-    }),
-    [jobs],
-  )
+      running: statuses.filter((value) => value === 'running').length,
+      completed: statuses.filter((value) => value === 'completed').length,
+      failed: statuses.filter((value) => value === 'failed').length,
+      cancelled: statuses.filter((value) => value === 'cancelled').length,
+      pending: statuses.filter(
+        (value) => value === 'pending' || value === 'scheduled',
+      ).length,
+    }
+  }, [jobs])
 
   function closeCreateDialog() {
     createSettingsRequestRef.current += 1
@@ -978,11 +987,17 @@ export function AdminScrapingPage() {
         }`}>{feedback}</p>
       )}
 
-      <section aria-label="Scraping jobs summary" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <SummaryCard label="Total Jobs" value={summary.total} icon={Globe2} tone="blue" />
-        <SummaryCard label="Running" value={summary.running} icon={Activity} tone="emerald" />
-        <SummaryCard label="Completed" value={summary.completed} icon={CheckCircle2} tone="cyan" />
-        <SummaryCard label="Failed" value={summary.failed} icon={CircleX} tone="rose" />
+      <section aria-label="Scraping jobs summary" className="space-y-2">
+        <p className="text-[10px] leading-4 text-slate-500">
+          {`Jobs = current job status (all jobs, no date filter) · Pending/Scheduled: ${summary.pending}`}
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+          <SummaryCard label="Total Jobs" value={summary.total} icon={Globe2} tone="blue" />
+          <SummaryCard label="Running" value={summary.running} icon={Activity} tone="emerald" />
+          <SummaryCard label="Completed" value={summary.completed} icon={CheckCircle2} tone="cyan" />
+          <SummaryCard label="Failed" value={summary.failed} icon={CircleX} tone="rose" />
+          <SummaryCard label="Cancelled" value={summary.cancelled} icon={Ban} tone="slate" />
+        </div>
       </section>
 
       <section className="overflow-hidden rounded-2xl border border-white/[0.07] bg-[#0d1320]">
@@ -1024,8 +1039,8 @@ export function AdminScrapingPage() {
             Loading scraping jobs…
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[1460px] border-collapse text-left">
+          <div className="overflow-x-auto admin-table-responsive admin-table-responsive--wide">
+            <table className="w-full min-w-[1460px] border-collapse text-left admin-data-table">
               <thead className="bg-[#111a29]">
                 <tr className="border-b border-white/[0.06] text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-500">
                   <th className="px-5 py-3.5">Store</th>
@@ -1056,30 +1071,30 @@ export function AdminScrapingPage() {
                   }
                   return (
                     <tr key={job.id} className="align-middle">
-                      <td className="px-5 py-4">
+                      <td data-label="Store" className="px-5 py-4">
                         <p className="text-xs font-medium text-slate-200">{job.store_name}</p>
                         <p className="mt-1 font-mono text-[9px] text-slate-600">{job.store_id}</p>
                       </td>
-                      <td className="px-4 py-4">
+                      <td data-label="Website URL" className="px-4 py-4">
                         <a href={job.website_url} target="_blank" rel="noreferrer" className="inline-flex max-w-[190px] items-center gap-1.5 truncate text-[11px] text-blue-300 transition hover:text-blue-200">
                           <Globe2 aria-hidden="true" size={12} className="shrink-0" />
                           <span className="truncate">{job.website_url}</span>
                         </a>
                       </td>
-                      <td className="px-4 py-4"><JobStatusBadge status={job.status} /></td>
-                      <td className="px-4 py-4 text-[10px] text-slate-400">{isRunning ? 'In progress…' : formatDate(job.last_run)}</td>
-                      <td className="px-4 py-4 text-[10px] text-slate-400">{formatDate(job.next_run)}</td>
-                      <td className="px-4 py-4 text-xs font-medium tabular-nums text-slate-300">{isRunning ? '—' : job.products_found}</td>
-                      <td className="px-4 py-4">
+                      <td data-label="Job Status" className="px-4 py-4"><JobStatusBadge status={job.status} /></td>
+                      <td data-label="Last Run" className="px-4 py-4 text-[10px] text-slate-400">{isRunning ? 'In progress…' : formatDate(job.last_run)}</td>
+                      <td data-label="Next Run" className="px-4 py-4 text-[10px] text-slate-400">{formatDate(job.next_run)}</td>
+                      <td data-label="Products Found" className="px-4 py-4 text-xs font-medium tabular-nums text-slate-300">{isRunning ? '—' : job.products_found}</td>
+                      <td data-label="Success Rate" className="px-4 py-4">
                         <span className={`text-xs font-medium tabular-nums ${job.success_rate >= 90 ? 'text-emerald-300' : job.success_rate > 0 ? 'text-amber-200' : 'text-slate-500'}`}>
                           {isRunning ? '—' : `${job.success_rate.toFixed(1)}%`}
                         </span>
                       </td>
-                      <td className="px-4 py-4 text-[10px] text-slate-400">{isRunning ? 'In progress…' : formatDuration(job)}</td>
-                      <td className="max-w-[260px] px-4 py-4 text-[10px] text-rose-200" title={job.executions[0]?.errors.join('\n') || job.last_error || ''}>
+                      <td data-label="Duration" className="px-4 py-4 text-[10px] text-slate-400">{isRunning ? 'In progress…' : formatDuration(job)}</td>
+                      <td data-label="Error Details" className="max-w-[260px] px-4 py-4 text-[10px] text-rose-200" title={job.executions[0]?.errors.join('\n') || job.last_error || ''}>
                         <span className="line-clamp-2">{isRunning ? 'Current run in progress' : firstError(job)}</span>
                       </td>
-                      <td className="px-5 py-4">
+                      <td data-label="Actions" className="admin-cell-actions px-5 py-4">
                         <div className="flex items-center justify-end gap-1">
                           {canResume && (
                             <button type="button" onClick={() => askToPerform('resume')} aria-label={`Resume ${job.store_name} job`} title="Resume job" disabled={controlsDisabled || actionBusy} className="rounded-lg p-2 text-slate-400 transition hover:bg-emerald-400/[0.08] hover:text-emerald-200 disabled:opacity-40">
@@ -1110,7 +1125,7 @@ export function AdminScrapingPage() {
                   )
                 })}
                 {pageJobs.length === 0 && (
-                  <tr><td colSpan={10} className="px-5 py-12 text-center">
+                  <tr><td data-label="Store" colSpan={10} className="px-5 py-12 text-center">
                     <p className="text-xs font-medium text-slate-300">No live scraping jobs</p>
                     <p className="mt-1 text-[10px] text-slate-500">{jobs.length === 0 ? 'Create a job for the supported target to get started.' : 'Try a different search or status filter.'}</p>
                   </td></tr>
