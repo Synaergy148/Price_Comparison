@@ -11,11 +11,16 @@ from uuid import UUID, uuid4
 import smtplib
 from email.message import EmailMessage
 
+import httpx
+
 from app.config import (
+    get_email_from,
+    get_email_provider,
     get_gmail_app_password,
     get_gmail_smtp_email,
     get_gmail_smtp_host,
     get_gmail_smtp_port,
+    get_resend_api_key,
 )
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import (
@@ -1127,6 +1132,70 @@ def _log_smtp_failure(stage: str, error: Exception, port: int) -> None:
 
 
 def _send_email(recipient: str, subject: str, body: str) -> None:
+    provider = get_email_provider()
+    if provider == "resend":
+        _send_email_resend(recipient, subject, body)
+        return
+    if provider in {"smtp", "gmail", "gmail_smtp"}:
+        _send_email_smtp(recipient, subject, body)
+        return
+    raise HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail=f"Unsupported email provider: {provider}.",
+    )
+
+
+def _send_email_resend(recipient: str, subject: str, body: str) -> None:
+    api_key = get_resend_api_key()
+    sender = get_email_from()
+    if not api_key:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Resend is not configured.",
+        )
+    if not sender:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Email sender is not configured.",
+        )
+
+    try:
+        response = httpx.post(
+            "https://api.resend.com/emails",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "from": sender,
+                "to": [recipient],
+                "subject": subject,
+                "text": body,
+            },
+            timeout=20.0,
+        )
+    except Exception as error:
+        logger.warning(
+            "Email delivery failure: provider=resend stage=request exception=%s",
+            type(error).__name__,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Could not send the email.",
+        ) from error
+
+    if response.status_code >= 400:
+        logger.warning(
+            "Email delivery failure: provider=resend stage=response status_code=%s",
+            response.status_code,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Could not send the email.",
+        )
+
+
+def _send_email_smtp(recipient: str, subject: str, body: str) -> None:
     sender = get_gmail_smtp_email()
     password = get_gmail_app_password()
     if not sender or not password:

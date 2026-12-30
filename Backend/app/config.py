@@ -47,3 +47,24 @@ def get_gmail_smtp_port() -> int:
         return int(os.getenv("GMAIL_SMTP_PORT", "587").strip())
     except ValueError:
         return 587
+
+
+def get_email_provider() -> str:
+    """Email delivery provider: resend (recommended for serverless) or smtp."""
+    configured = os.getenv("EMAIL_PROVIDER", "").strip().casefold()
+    if configured:
+        return configured
+    if get_resend_api_key():
+        return "resend"
+    return "smtp"
+
+
+def get_resend_api_key() -> str:
+    return os.getenv("RESEND_API_KEY", "").strip()
+
+
+def get_email_from() -> str:
+    return (
+        os.getenv("EMAIL_FROM", "").strip()
+        or get_gmail_smtp_email()
+    )
