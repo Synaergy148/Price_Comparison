@@ -34,7 +34,8 @@ def get_gmail_smtp_email() -> str:
 
 
 def get_gmail_app_password() -> str:
-    return os.getenv("GMAIL_APP_PASSWORD", "").strip()
+    # Gmail app passwords are often copied with spaces; normalize them.
+    return os.getenv("GMAIL_APP_PASSWORD", "").replace(" ", "").strip()
 
 
 def get_gmail_smtp_host() -> str:

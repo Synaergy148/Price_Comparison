@@ -62,23 +62,17 @@ export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
 
 export const ADMIN_TIME_ZONES = [
   'UTC',
-  'America/Los_Angeles',
-  'America/New_York',
-  'Europe/London',
   'Asia/Yangon',
   'Asia/Bangkok',
   'Asia/Tokyo',
   'Asia/Singapore',
 ] as const
 
-export const ADMIN_CURRENCIES = ['USD', 'EUR', 'GBP', 'MMK', 'JPY'] as const
+export const ADMIN_CURRENCIES = ['USD','MMK'] as const
 
 const settingsStorageKey = 'pricepilot-admin-settings'
 const environments: readonly AdminEnvironment[] = [
-  'Demo',
   'Development',
-  'Staging',
-  'Production',
 ]
 const passwordPolicies: readonly AdminPasswordPolicy[] = [
   'standard',

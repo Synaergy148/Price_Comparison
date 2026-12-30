@@ -33,3 +33,6 @@ dist-ssr
 # Python cache
 __pycache__/
 *.py[cod]
+
+# Python virtual environment
+venv/

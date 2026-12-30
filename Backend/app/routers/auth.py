@@ -561,12 +561,25 @@ async def register(
         ]
     })
     if duplicate is None:
-        duplicate = await database.pending_verifications.find_one({
+        pending_duplicate = await database.pending_verifications.find_one({
             "$or": [
                 {"email": payload.email},
                 {"usernameKey": payload.username.casefold()},
             ]
         })
+        if pending_duplicate is not None:
+            expires_at = _parse_datetime(
+                pending_duplicate.get("otpExpiresAt")
+                or pending_duplicate.get("otp_expires_at")
+                or pending_duplicate.get("expiresAt")
+            )
+            if expires_at is None or expires_at <= datetime.now(timezone.utc):
+                # Stale pending registration should not block a new signup.
+                await database.pending_verifications.delete_one(
+                    {"_id": pending_duplicate["_id"]}
+                )
+            else:
+                duplicate = pending_duplicate
     if duplicate is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -1216,11 +1229,10 @@ async def _issue_password_reset_otp(database, user: dict) -> None:
         return
 
     otp = _generate_otp()
-    try:
-        _send_otp_email(user["email"], otp)
-    except HTTPException:
-        logger.warning("Password reset email delivery failed.")
-        return
+    # Let delivery/config errors propagate so callers don't report "sent"
+    # when the email was never delivered. OTP state is only stored after a
+    # successful send.
+    _send_otp_email(user["email"], otp)
 
     await database.users.update_one(
         {"_id": user["_id"]},
