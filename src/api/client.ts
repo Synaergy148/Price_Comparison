@@ -252,10 +252,14 @@ export type ScrapingSettings = {
 
 export type ScrapingSettingsUpdate = Partial<ScrapingSettings>
 
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL ?? '/api'
+).replace(/\/$/, '')
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response
   try {
-    response = await fetch(`/api${path}`, {
+    response = await fetch(`${API_BASE_URL}${path}`, {
       ...init,
       credentials: init?.credentials ?? 'include',
       headers: {
