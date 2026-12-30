@@ -159,10 +159,12 @@ async def lifespan(application: FastAPI):
         await migrate_legacy_admin_products(database)
         await sync_existing_admin_product_prices(database)
         await migrate_product_categories(database)
-        await start_scraping_scheduler(database)
+        if os.getenv("VERCEL") != "1":
+            await start_scraping_scheduler(database)
         yield
     finally:
-        await stop_scraping_scheduler()
+        if os.getenv("VERCEL") != "1":
+            await stop_scraping_scheduler()
         await client.close()
 
 
